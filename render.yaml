@@ -1,7 +1,8 @@
 # Settings for free hosting on Render. See docs/hosting.md.
 services:
   - type: web
-    name: styleswap
+    # Render builds the web address from this name when it first creates the service.
+    name: styleswapbykate
     runtime: node
     plan: free
     # The closest free region to South Africa. Use Frankfurt for the Neon database too.

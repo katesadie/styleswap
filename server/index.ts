@@ -10,6 +10,11 @@ const local = async () => {
   mkdirSync(folder, { recursive: true });
   return openDb(folder);
 };
+// Render wipes its files whenever the site sleeps, so saving there would quietly lose everyone's clothes.
+if (process.env.RENDER && !process.env.DATABASE_URL) {
+  console.error('DATABASE_URL is missing. Add your Neon connection string under Environment in Render, then deploy again.');
+  process.exit(1);
+}
 const db = process.env.DATABASE_URL ? await openHostedDb(process.env.DATABASE_URL) : await local();
 await clearOldDemos(db);
 setInterval(() => void clearOldDemos(db).catch(console.error), 3_600_000).unref();
