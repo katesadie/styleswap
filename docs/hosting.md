@@ -15,7 +15,7 @@ Plans change, so check the limits when you sign up, and don't enter card details
 You need to create the three accounts yourself.
 
 1. **GitHub:** create an empty repository called `styleswap` and push this folder to it. If you'd rather keep your email address out of the public history, turn on "Keep my email addresses private" in GitHub's email settings before pushing.
-2. **Neon:** create a project and copy its connection string. It starts with `postgresql://`. Treat it like a password: never put it in the code or in a chat.
+2. **Neon:** create a project in the AWS Frankfurt region, to match the server, and copy its connection string. It starts with `postgresql://`. Treat it like a password: never put it in the code or in a chat.
 3. **Render:** choose New, then Blueprint, and pick the repository. Render reads `render.yaml` and asks for `DATABASE_URL`. Paste the connection string there.
 4. Wait for the build, then open the address Render gives you and share it with your friends.
 

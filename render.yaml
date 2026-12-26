@@ -4,6 +4,8 @@ services:
     name: styleswap
     runtime: node
     plan: free
+    # The closest free region to South Africa. Use Frankfurt for the Neon database too.
+    region: frankfurt
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /
