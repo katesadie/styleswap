@@ -56,12 +56,12 @@ function bodice(b: Body, i: ItemSpec, y1: number): Mask {
   const bare = i.sleeve === 'none';
   const n = i.neckline;
   const full = spans(82, y1, (y) => {
-    const inset = bare && y < Y.armpit ? 3.4 - Math.max(0, y - 91) * 0.45 : 0;
-    const k = w(y) - inset;
+    // Armholes run straight up from the armpit, so the side is one clean line.
+    const k = bare && y < Y.armpit ? Math.min(w(y), w(Y.armpit)) - (Y.armpit - y) * 0.16 : w(y);
     return [CX - k, CX + k];
   });
   if (n === 'strapless' || n === 'strap' || n === 'offshoulder') {
-    const curveTop = poly([[40, 97, 1], [CX - 13, 95], [CX - 7, 93], [CX, 96.5, 1], [CX + 7, 93], [CX + 13, 95], [110, 97, 1], [110, 200, 1], [40, 200, 1]]);
+    const curveTop = poly([[40, 95.5, 1], [CX - 9, 94.5], [CX, 95.5], [CX + 9, 94.5], [110, 95.5, 1], [110, 200, 1], [40, 200, 1]]);
     return full.and(curveTop);
   }
   if (n === 'halter') return full.and(poly([[70, 76, 1], [80, 76, 1], [82, 86], [90, 96, 1], [110, 99, 1], [110, 200, 1], [40, 200, 1], [40, 99, 1], [60, 96, 1], [68, 86]])).or(rect(70, 78, 80, 84)).minus(poly([[73, 76, 1], [77, 76, 1], [75.5, 92, 1], [74.5, 92, 1]]));
@@ -84,9 +84,6 @@ function sleeve(b: Body, side: Side, i: ItemSpec): Mask {
 
 function creases(b: Body, i: ItemSpec, y1: number): Fold[] {
   const f: Fold[] = [];
-  const w = b.shape.bust;
-  f.push({ mask: line([[CX - w, 106], [CX - w * 0.55, 110], [CX - w * 0.2, 109]]), by: -0.8 });
-  f.push({ mask: line([[CX + w, 105], [CX + w * 0.55, 110], [CX + w * 0.2, 109]]), by: -0.9 });
   if (y1 > 121 && i.neckline !== 'square') {
     f.push({ mask: line([[CX - b.torso(120) - 1, 119], [CX - 4, 122]]), by: -0.8 });
     f.push({ mask: line([[CX + b.torso(124) + 1, 122], [CX + 3, 126]]), by: -0.8 });
@@ -106,8 +103,9 @@ function drawTop(s: Sprite, i: ItemSpec, b: Body, y1 = TOP_END[i.length] as numb
   if (i.sleeve !== 'none') for (const side of SIDES) {
     const m = i.neckline === 'offshoulder' ? sleeve(b, side, i).and(rect(0, 92, 150, 200)) : sleeve(b, side, i);
     const elbow = CX + side * b.arm(118).c;
-    paint(s, m, withFolds(p, [...cuffs, { mask: line([[elbow - 4, 117], [elbow + 1, 119.5]]), by: -1 }, { mask: line([[elbow + 4, 121], [elbow - 1, 123]]), by: -0.8 }]));
-    if (i.trim) lace(s, m, i, SLEEVE_END[i.sleeve] - 3);
+    const bent = side > 0 && b.bent;
+    paint(s, m, bent ? p : withFolds(p, [...cuffs, { mask: line([[elbow - 4, 117], [elbow + 1, 119.5]]), by: -1 }, { mask: line([[elbow + 4, 121], [elbow - 1, 123]]), by: -0.8 }]));
+    if (i.trim && !bent) lace(s, m, i, SLEEVE_END[i.sleeve] - 3);
   }
   const m = bodice(b, i, y1);
   if (i.neckline === 'strap') for (const side of SIDES) paint(s, line([[CX + side * 9, 84], [CX + side * 9.6, 96]], 2), { ...p, outlineTone: 2, pattern: undefined as never });
@@ -169,7 +167,7 @@ function pantLegs(b: Body, i: ItemSpec, y1: number): Mask {
     const t = b.shape.thigh;
     let c2 = c, r2 = r + 0.9;
     if (i.fit === 'regular') r2 = Math.max(r + 1.5, t * 0.78);
-    if (i.fit === 'baggy') { r2 = Math.max(r + 2, t + 1.2); const open = Math.max(0, Math.min(2.6, (y - 158) * 0.05)); c2 = Math.max(c, r2 + open); if (i.type === 'joggers' && y > 244) { const k = Math.min(1, (y - 244) / 14); r2 += (5.4 - r2) * k; c2 += (8 - c2) * k; } }
+    if (i.fit === 'baggy') { r2 = Math.max(r + 2, t + 1.2); const open = Math.max(0, Math.min(2.4, (y - 185) * 0.05)); c2 = Math.max(c, r2 + open); if (i.type === 'joggers' && y > 244) { const k = Math.min(1, (y - 244) / 14); r2 += (5.4 - r2) * k; c2 += (8 - c2) * k; } }
     if (i.fit === 'flare') { r2 = r + 0.9 + Math.max(0, y - 200) * 0.095; c2 = Math.max(c, r2 + 0.2); }
     return { c: c2, r: r2 };
   };
@@ -178,10 +176,11 @@ function pantLegs(b: Body, i: ItemSpec, y1: number): Mask {
   return m;
 }
 
-function drawPants(s: Sprite, i: ItemSpec, b: Body, bib = false) {
+export function drawPants(s: Sprite, i: ItemSpec, b: Body, bib = false, stopAt = 999) {
   let y1: number = PANTS_END[i.length];
   if (i.type === 'shorts') y1 = { mini: 163, short: 176, regular: 190, long: 207 }[i.length];
   if (i.type === 'leggings') y1 = Math.min(y1, 262);
+  y1 = Math.min(y1, stopAt);
   const p = fabric(i);
   const m = pantLegs(b, i, y1);
   const folds: Fold[] = [
@@ -246,10 +245,10 @@ function drawSkirt(s: Sprite, i: ItemSpec, b: Body) {
   drawGraphic(s, i, CX - 9, Math.min(y1 - 10, 152));
 }
 
-function drawDress(s: Sprite, i: ItemSpec, b: Body) {
-  if (i.type === 'jumpsuit') { drawPants(s, { ...i, trim: false, graphic: 'none' }, b, true); drawTop(s, { ...i, trim: false }, b, 131); return; }
+function drawDress(s: Sprite, i: ItemSpec, b: Body, stopAt = 999) {
+  if (i.type === 'jumpsuit') { drawPants(s, { ...i, trim: false, graphic: 'none' }, b, true, stopAt); drawTop(s, { ...i, trim: false }, b, 131); return; }
   if (i.type === 'dungarees') {
-    drawPants(s, { ...i, graphic: 'none', trim: false }, b, true);
+    drawPants(s, { ...i, graphic: 'none', trim: false }, b, true, stopAt);
     const p = fabric(i);
     for (const side of SIDES) paint(s, line([[CX + side * 10, 84], [CX + side * 8.5, 104]], 3), p);
     paint(s, poly([[CX - 10, 101, 1], [CX + 10, 101, 1], [CX + 11, 118], [CX + b.torso(131) + 1, 133, 1], [CX - b.torso(131) - 1, 133, 1], [CX - 11, 118]]), withFolds(p, [{ mask: rect(0, 104, 150, 105), by: -1.5 }]));
@@ -278,8 +277,8 @@ function drawOuter(s: Sprite, i: ItemSpec, b: Body) {
     const puff = i.type === 'puffer' ? 1.6 : 0.8;
     const m = armMask(b, side, Y.shoulder - 2, SLEEVE_END[i.sleeve], (y) => puff + (spec.fit === 'baggy' ? 2.4 : 1.4) + (i.type === 'puffer' ? Math.abs(Math.sin(((y - 92) / 8) * Math.PI)) * 0.9 : 0) + (i.sleeve === 'bell' && y > 118 ? (y - 118) * 0.18 : 0));
     const ex = CX + side * b.arm(118).c;
-    paint(s, m, withFolds(p, [...quilt, { mask: rect(0, 143, 150, 144), by: -1.5 }, { mask: line([[ex - 5, 116], [ex + 1, 119]]), by: -1 }, { mask: line([[ex + 5, 121], [ex - 1, 124]]), by: -1 }]));
-    if (i.trim) paint(s, m.and(rect(0, SLEEVE_END[i.sleeve] - 6, 150, 200)).grow(), { ...accentPaint(i), fuzzy: true, outlineTone: 2 });
+    paint(s, m, side > 0 && b.bent ? p : withFolds(p, [...quilt, { mask: rect(0, 143, 150, 144), by: -1.5 }, { mask: line([[ex - 5, 116], [ex + 1, 119]]), by: -1 }, { mask: line([[ex + 5, 121], [ex - 1, 124]]), by: -1 }]));
+    if (i.trim) paint(s, armMask(b, side, SLEEVE_END[i.sleeve] - 6, SLEEVE_END[i.sleeve] + 1, puff + 2.6).grow(), { ...accentPaint(i), fuzzy: true, outlineTone: 2 });
   }
   const w0 = torsoWidth(b, spec.fit);
   const w = (y: number) => w0(y) + 1.4 + (i.type === 'coat' && y > Y.waist ? (y - Y.waist) * 0.07 : 0);
@@ -324,7 +323,10 @@ function drawLegwear(s: Sprite, i: ItemSpec, b: Body) {
   }
 }
 
-export const isTallBoot = (i: ItemSpec) => ['kneeboots', 'cowboyboots', 'fluffyboots', 'ankleboots', 'hightops'].includes(i.type);
+/** Where a boot's shaft starts, for boots that trousers can tuck into. */
+export const BOOT_TOP: Partial<Record<ItemSpec['type'], number>> = { kneeboots: 211, cowboyboots: 222, fluffyboots: 234, ankleboots: 244, hightops: 246 };
+export const isTallBoot = (i: ItemSpec) => i.type in BOOT_TOP;
+export const hasLegs = (i: ItemSpec) => ['jeans', 'trousers', 'cargos', 'joggers', 'leggings', 'jumpsuit', 'dungarees'].includes(i.type) && i.length === 'long';
 
 function drawShoes(s: Sprite, i: ItemSpec, b: Body) {
   const p = fabric(i), r = ramp(i.color), a = ramp(i.accent);
@@ -505,11 +507,11 @@ function drawGraphicSmall(s: Sprite, i: ItemSpec, x: number, y: number) {
   if (i.graphic !== 'none') drawGraphic(s, i, Math.round(x), y);
 }
 
-export function drawItem(s: Sprite, i: ItemSpec, b: Body) {
+export function drawItem(s: Sprite, i: ItemSpec, b: Body, stopAt = 999) {
   switch (i.type) {
-    case 'jeans': case 'trousers': case 'cargos': case 'joggers': case 'leggings': case 'shorts': return drawPants(s, i, b);
+    case 'jeans': case 'trousers': case 'cargos': case 'joggers': case 'leggings': case 'shorts': return drawPants(s, i, b, false, stopAt);
     case 'skirt': return drawSkirt(s, i, b);
-    case 'dress': case 'jumpsuit': case 'dungarees': return drawDress(s, i, b);
+    case 'dress': case 'jumpsuit': case 'dungarees': return drawDress(s, i, b, stopAt);
     case 'jacket': case 'blazer': case 'cardigan': case 'puffer': case 'coat': case 'ziphoodie': case 'waistcoat': return drawOuter(s, i, b);
     case 'sneakers': case 'hightops': case 'ankleboots': case 'kneeboots': case 'cowboyboots': case 'fluffyboots': case 'heels': case 'sandals': case 'flats': case 'loafers': return drawShoes(s, i, b);
     case 'beanie': case 'cap': case 'beret': case 'buckethat': case 'cowboyhat': case 'headband': case 'bandana': case 'headscarf': return drawHat(s, i);

@@ -100,8 +100,19 @@ export const makeSpec = (type: TypeId, over: Partial<ItemSpec> = {}): ItemSpec =
 
 /* ---------- Avatar ---------- */
 export const BODY_IDS = ['slim', 'average', 'curvy', 'full', 'athletic', 'broad'] as const;
-export const HAIR_IDS = ['long', 'waves', 'curls', 'bob', 'ponytail', 'pigtails', 'buns', 'braids', 'afro', 'pixie', 'short', 'buzz'] as const;
-export const FRINGE_IDS = ['middle', 'side', 'full', 'none'] as const;
+export const HAIR_GROUPS = {
+  'Straight and wavy': ['long', 'waves', 'bob', 'ponytail', 'pigtails', 'buns', 'braids', 'pixie', 'short', 'buzz'],
+  Curly: ['curls', 'bigcurls', 'curlybob', 'curlypony', 'curlyshort'],
+  'Coily and afro': ['afro', 'roundfro', 'twa', 'afropuffs', 'highpuff', 'bantu'],
+  'Braids, twists and locs': ['boxbraids', 'cornrows', 'twists', 'locs', 'shortlocs'],
+} as const;
+export const HAIR_IDS = ['long', 'waves', 'bob', 'ponytail', 'pigtails', 'buns', 'braids', 'pixie', 'short', 'buzz', 'curls', 'bigcurls', 'curlybob', 'curlypony', 'curlyshort', 'afro', 'roundfro', 'twa', 'afropuffs', 'highpuff', 'bantu', 'boxbraids', 'cornrows', 'twists', 'locs', 'shortlocs'] as const;
+export const FRINGE_IDS = ['middle', 'side', 'curtain', 'full', 'wispy', 'none'] as const;
+/** Coily hair, braids and locs are styled off the face. */
+export const hasFringe = (h: (typeof HAIR_IDS)[number]) => h !== 'buzz' && !([...HAIR_GROUPS['Coily and afro'], ...HAIR_GROUPS['Braids, twists and locs']] as string[]).includes(h);
+export const HIGHLIGHT_IDS = ['fine', 'balayage', 'tips', 'chunky'] as const;
+export const POSES = ['stand', 'hip', 'wave', 'peace'] as const;
+export type Pose = (typeof POSES)[number];
 export const EYE_IDS = ['doe', 'almond', 'sleepy', 'round'] as const;
 export const BROW_IDS = ['thin', 'soft', 'bold'] as const;
 
@@ -111,7 +122,9 @@ export interface Avatar {
   hair: (typeof HAIR_IDS)[number];
   fringe: (typeof FRINGE_IDS)[number];
   hairColor: string;
+  /** Highlight colour, if any. */
   streaks: string | null;
+  highlights: (typeof HIGHLIGHT_IDS)[number];
   eyes: (typeof EYE_IDS)[number];
   eyeColor: string;
   brows: (typeof BROW_IDS)[number];
@@ -130,6 +143,6 @@ export const LIP_COLORS = ['#c9776c', '#e0708f', '#d0305a', '#8d3a3f', '#a86a4e'
 export const SHADOW_COLORS = ['#7fc4f2', '#f59ac6', '#b79ae8', '#8fd6a5', '#c99b68', '#7a7285'];
 
 export const DEFAULT_AVATAR: Avatar = {
-  body: 'average', skin: '#eab894', hair: 'long', fringe: 'side', hairColor: '#4d2f24', streaks: null, eyes: 'doe',
+  body: 'average', skin: '#eab894', hair: 'long', fringe: 'side', hairColor: '#4d2f24', streaks: null, highlights: 'fine', eyes: 'doe',
   eyeColor: '#80522d', brows: 'soft', lips: '#e0708f', shadow: null, lashes: true, blush: true, freckles: false, beautySpot: false,
 };

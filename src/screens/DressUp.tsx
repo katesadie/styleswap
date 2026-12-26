@@ -1,14 +1,20 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { SLOT_LABEL, slotOf, type Slot } from '../../shared/catalog.ts';
+import { canTuckIntoBoots } from '../../shared/art/index.ts';
+import { drawScene, SCENE_IDS, SCENE_LABEL, type SceneId } from '../../shared/art/scenes.ts';
+import { DEFAULT_AVATAR, SLOT_LABEL, slotOf, type Slot } from '../../shared/catalog.ts';
 import type { Item } from '../../shared/schemas.ts';
 import { dressMe, THEMES, type Theme } from '../../shared/wear.ts';
 import type { Game } from '../App.tsx';
 import { api } from '../api.ts';
-import { Doll, dollSprite, ItemPic, Win } from '../ui.tsx';
+import { Boombox } from '../Boombox.tsx';
+import { cached, Doll, dollSprite, ItemPic, Pixels, savePicture, Win } from '../ui.tsx';
 
 const ORDER: Slot[] = ['top', 'bottom', 'dress', 'outer', 'shoes', 'legwear', 'hat', 'eyewear', 'neck', 'belt', 'bag'];
 const PAINTS = ['#ffffff', '#dbeafb', '#ffd3e6', '#f27bb5', '#d9309a', '#c9aee8', '#8b5fc0', '#4f8fd8', '#45c0c4', '#a9e0c5', '#b7d43a', '#f7d44c', '#f0863c', '#d0303f', '#7a4a2e', '#2b2530'];
-const SCENES = ['plain', 'dots', 'squares', 'stars'] as const;
+const PATTERNS = { plain: 'Plain colour', dots: 'Dots', squares: 'Checks', stars: 'Stars' };
+type Backdrop = keyof typeof PATTERNS | SceneId;
+const isScene = (b: Backdrop): b is SceneId => (SCENE_IDS as readonly string[]).includes(b);
+const scenery = (id: SceneId) => cached('stage' + id, () => drawScene(id, 300, 300));
 
 function Viewer({ slot, game }: { slot: Slot; game: Game }) {
   const items = game.wardrobe.filter((i) => slotOf(i.spec.type) === slot);
@@ -22,7 +28,7 @@ function Viewer({ slot, game }: { slot: Slot; game: Game }) {
   return (
     <div className="viewer" role="group" aria-label={label}>
       <div className="screen" title={on?.name}>
-        {on ? <ItemPic spec={on.spec} label={on.name} /> : <span className="empty">{label}{items.length ? '' : <small>none yet</small>}</span>}
+        {on ? <ItemPic spec={on.spec} label={on.name} /> : items.length ? <span className="empty">{label}</span> : <button type="button" className="empty add" aria-label={`Add to ${label}`} onClick={() => game.addClothes(slot)}>{label}<small>+ Add</small></button>}
         {from && <span className="from">{from}’s</span>}
       </div>
       <div className="keys">
@@ -35,9 +41,9 @@ function Viewer({ slot, game }: { slot: Slot; game: Game }) {
 }
 
 export function DressUp({ game }: { game: Game }) {
-  const { state, worn, tucked } = game;
+  const { state, worn, tucked, bootsOver } = game;
   const [paint, setPaint] = useState('#dbeafb');
-  const [scene, setScene] = useState<(typeof SCENES)[number]>('plain');
+  const [scene, setScene] = useState<Backdrop>('bedroom');
   const [theme, setTheme] = useState<Theme>('anything');
   const [withFriends, setWithFriends] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -59,27 +65,23 @@ export function DressUp({ game }: { game: Game }) {
     e.preventDefault();
     const form = e.currentTarget;
     const name = String(new FormData(form).get('name'));
-    void game.act(() => api('POST', '/outfits', { name, itemIds: worn.map((i) => i.id), tucked }), `Saved “${name}”.`).then((ok) => ok && form.reset());
+    void game.act(() => api('POST', '/outfits', { name, itemIds: worn.map((i) => i.id), tucked, bootsOver }), `Saved “${name}”.`).then((ok) => ok && form.reset());
   };
   function picture() {
-    const s = dollSprite(state.me.avatar, specs, tucked);
-    const small = document.createElement('canvas');
-    small.width = s.w; small.height = s.h;
-    small.getContext('2d')!.putImageData(new ImageData(s.data, s.w, s.h), 0, 0);
-    const big = document.createElement('canvas');
-    big.width = s.w * 4; big.height = s.h * 4;
-    const g = big.getContext('2d')!;
-    g.imageSmoothingEnabled = false;
-    g.fillStyle = paint; g.fillRect(0, 0, big.width, big.height);
-    g.drawImage(small, 0, 0, big.width, big.height);
-    const a = document.createElement('a');
-    a.href = big.toDataURL('image/png'); a.download = 'my-look.png'; a.click();
+    const doll = dollSprite(state.me.avatar, specs, { tucked, bootsOver });
+    if (isScene(scene)) { const s = drawScene(scene, 200, 300); s.draw(doll, 25, 6); savePicture(s, 'my-look.png', 4); }
+    else savePicture(doll, 'my-look.png', 4, (g) => { g.fillStyle = paint; g.fillRect(0, 0, g.canvas.width, g.canvas.height); });
   }
+  const steps: [boolean, string, () => void][] = [
+    [JSON.stringify({ ...DEFAULT_AVATAR, ...state.me.avatar }) !== JSON.stringify(DEFAULT_AVATAR), 'Make your avatar look like you', () => game.go('avatar')],
+    [state.items.length >= 3, 'Add three things you own', () => game.addClothes()],
+    [state.friends.friends.length > 0, 'Add a friend', () => game.go('friends')],
+  ];
   return (
     <div className="dress-screen">
       <section className="leopard" aria-label="My wardrobe">
         <div className="leopard-in">
-          <h2>My wardrobe</h2>
+          <div className="leopard-head"><h2>My wardrobe</h2><button type="button" className="gloss mini" onClick={() => game.addClothes()}>+ Add clothes</button></div>
           <div className="viewers">
             {ORDER.map((s) => <Viewer key={s} slot={s} game={game} />)}
             <div className="viewer strip">{worn.length > 0 && <button type="button" className="chunky grey" onClick={() => game.setLook([])}>Take it all off</button>}</div>
@@ -93,21 +95,24 @@ export function DressUp({ game }: { game: Game }) {
         </div>
       </section>
 
-      <Win title="untitled - My look" className="stage-win">
+      <Win title="Dressing room" className="stage-win" actions={<button type="button" className="link" onClick={() => game.go('avatar')}>Edit my avatar</button>}>
         <div className="paint">
-          <div className={`stage scene-${scene}`} style={{ backgroundColor: paint }}><Doll avatar={state.me.avatar} items={specs} tucked={tucked} label={worn.length ? `Your doll wearing ${worn.map((i) => i.name).join(', ')}` : 'Your doll'} /></div>
+          <div className={`stage scene-${scene}`} style={{ backgroundColor: paint }}>{isScene(scene) && <Pixels sprite={scenery(scene)} label="" className="scenery" />}<Doll avatar={state.me.avatar} items={specs} opts={{ tucked, bootsOver }} label={worn.length ? `Your doll wearing ${worn.map((i) => i.name).join(', ')}` : 'Your doll'} /></div>
           <div className="palette">
-            <div className="swatches" role="group" aria-label="Background colour">{PAINTS.map((p) => <button type="button" key={p} style={{ background: p }} aria-label={`Background ${p}`} aria-pressed={paint === p} onClick={() => setPaint(p)} />)}</div>
-            <div className="scenes" role="group" aria-label="Background pattern">{SCENES.map((s) => <button type="button" key={s} className={`scene-${s}`} aria-label={`Pattern: ${s}`} aria-pressed={scene === s} onClick={() => setScene(s)} />)}</div>
+            <label className="backdrop">Backdrop<select value={scene} onChange={(e) => setScene(e.target.value as Backdrop)}><optgroup label="Places">{SCENE_IDS.map((s) => <option key={s} value={s}>{SCENE_LABEL[s]}</option>)}</optgroup><optgroup label="Patterns">{Object.entries(PATTERNS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</optgroup></select></label>
+            {!isScene(scene) && <div className="swatches" role="group" aria-label="Background colour">{PAINTS.map((p) => <button type="button" key={p} style={{ background: p }} aria-label={`Background ${p}`} aria-pressed={paint === p} onClick={() => setPaint(p)} />)}</div>}
           </div>
         </div>
       </Win>
 
+      <div className="side">
       <Win title="Outfits" className="looks-win">
+        {steps.some(([done]) => !done) && <div className="start"><h3>Get started</h3><ol>{steps.map(([done, label, go]) => <li key={label} className={done ? 'done' : ''}>{done ? <span>✓ {label}</span> : <button type="button" className="link" onClick={go}>{label}</button>}</li>)}</ol></div>}
         <div className="wearing">
           <h3>Wearing now</h3>
-          {worn.length ? <ul>{worn.map((i) => <li key={i.id}><span>{i.name}{game.friendName(i.ownerId) && <em> from {game.friendName(i.ownerId)}</em>}</span><button type="button" className="x" aria-label={`Take off ${i.name}`} onClick={() => game.remove(i.id)}>×</button></li>)}</ul> : game.wardrobe.length ? <p className="hint">Nothing yet. Use the ◀ ▶ buttons or press “Dress me”.</p> : <p className="hint">Your closet is empty. <button type="button" className="link" onClick={() => game.go('closet')}>Add your first clothes</button></p>}
-          <label className="check"><input type="checkbox" checked={tucked} onChange={(e) => game.setLook(worn, e.target.checked)} />Tuck in my top</label>
+          {worn.length ? <ul>{worn.map((i) => <li key={i.id}><span>{i.name}{game.friendName(i.ownerId) && <em> from {game.friendName(i.ownerId)}</em>}</span><button type="button" className="x" aria-label={`Take off ${i.name}`} onClick={() => game.remove(i.id)}>×</button></li>)}</ul> : <p className="hint">{game.wardrobe.length ? 'Nothing yet. Use the ◀ ▶ buttons or press “Dress me”.' : 'Nothing yet. Add some clothes to begin.'}</p>}
+          <label className="check"><input type="checkbox" checked={tucked} onChange={(e) => game.setLook(worn, { tucked: e.target.checked })} />Tuck in my top</label>
+          {canTuckIntoBoots(specs) && <label className="check"><input type="checkbox" checked={bootsOver} onChange={(e) => game.setLook(worn, { bootsOver: e.target.checked })} />Tuck pants into my boots</label>}
           <form className="row" onSubmit={save}><input name="name" required maxLength={40} placeholder="Name this look" aria-label="Name this look" /><button className="gloss" disabled={!worn.length}>Save</button></form>
           <button type="button" className="link" onClick={picture}>Download as a picture</button>
         </div>
@@ -115,14 +120,16 @@ export function DressUp({ game }: { game: Game }) {
         <ul className="saved">
           {state.outfits.map((o) => (
             <li key={o.id}>
-              <button type="button" className="saved-pic" onClick={() => game.setLook(o.items, o.tucked)} aria-label={`Wear ${o.name}`}><Doll avatar={state.me.avatar} items={o.items.map((i) => i.spec)} tucked={o.tucked} label="" /></button>
+              <button type="button" className="saved-pic" onClick={() => game.setLook(o.items, o)} aria-label={`Wear ${o.name}`}><Doll avatar={state.me.avatar} items={o.items.map((i) => i.spec)} opts={o} label="" /></button>
               <strong>{o.name}</strong>
-              <div className="row"><button type="button" className="link" onClick={() => void game.act(() => api('POST', `/outfits/${o.id}/wear`), 'Counted! Check “most worn” in your closet.')}>Wore it</button><button type="button" className="link" onClick={() => void game.act(() => api('DELETE', `/outfits/${o.id}`), 'Look deleted.')}>Delete</button></div>
+              <div className="row"><button type="button" className="link" onClick={() => void game.act(() => api('POST', `/outfits/${o.id}/wear`), 'Counted! See “Most worn” under My clothes.')}>Wore it</button><button type="button" className="link" onClick={() => void game.act(() => api('DELETE', `/outfits/${o.id}`), 'Look deleted.')}>Delete</button></div>
             </li>
           ))}
         </ul>
         {!state.outfits.length && <p className="hint">Looks you save appear here.</p>}
       </Win>
+      <Boombox />
+      </div>
     </div>
   );
 }

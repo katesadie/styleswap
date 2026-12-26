@@ -39,7 +39,9 @@ function Colour({ label, value, onChange }: { label: string; value: string; onCh
   );
 }
 
-function Editor({ game, item, onDone }: { game: Game; item: Item | null; onDone: () => void }) {
+const HINT: Partial<Record<Slot, string>> = { hat: 'burgundy beanie', eyewear: 'pink shield sunglasses', neck: 'silver star necklace', outer: 'cropped denim jacket with a white fur collar', top: 'pink baby tee with a white butterfly', dress: 'baby blue floral dress', belt: 'black studded belt', bottom: 'baggy light blue jeans', legwear: 'white knee socks', shoes: 'chunky black platform boots', bag: 'brown shoulder bag' };
+
+function Editor({ game, item, slot, onDone }: { game: Game; item: Item | null; slot?: Slot | undefined; onDone: () => void }) {
   const [text, setText] = useState(item?.description ?? '');
   const [name, setName] = useState(item?.name ?? '');
   const [edits, setEdits] = useState<Partial<ItemSpec>>({});
@@ -56,7 +58,7 @@ function Editor({ game, item, onDone }: { game: Game; item: Item | null; onDone:
     setBusy(true);
     const label = (name.trim() || text.trim() || TYPES[spec.type][1]).slice(0, 60);
     const body = { name: label[0]!.toUpperCase() + label.slice(1), description: text.trim(), spec };
-    const ok = await game.act(async () => { const saved = await api<Item>(item ? 'PUT' : 'POST', item ? `/items/${item.id}` : '/items', body); if (!item) game.wear(saved); }, item ? 'Saved.' : 'Added to your closet!');
+    const ok = await game.act(() => api<Item>(item ? 'PUT' : 'POST', item ? `/items/${item.id}` : '/items', body), item ? 'Saved.' : 'Added! It’s ready in your dressing room.');
     setBusy(false);
     if (ok) onDone();
   }
@@ -68,9 +70,9 @@ function Editor({ game, item, onDone }: { game: Game; item: Item | null; onDone:
       </div>
       <div className="editor-right">
         <label>Describe it
-          <textarea rows={2} maxLength={200} value={text} autoFocus placeholder="e.g. cropped denim jacket with a white fur collar" onChange={(e) => { setText(e.target.value); setEdits({}); setBase(null); }} />
+          <textarea rows={2} maxLength={200} value={text} autoFocus placeholder={`e.g. ${HINT[slot ?? 'outer']}`} onChange={(e) => { setText(e.target.value); setEdits({}); setBase(null); }} />
         </label>
-        {!text && !item && <div className="chips">{EXAMPLES.map((x) => <button type="button" key={x} onClick={() => setText(x)}>{x}</button>)}</div>}
+        {!text && !item && <div className="chips">{(slot ? [HINT[slot]!] : EXAMPLES).map((x) => <button type="button" key={x} onClick={() => setText(x)}>{x}</button>)}</div>}
         {text && !base && (
           <p className="understood" aria-live="polite">
             {read.understood.length > 0 && <>Got it: {read.understood.map((u, i) => <mark key={i}>{u.meaning}</mark>)}</>}
@@ -102,7 +104,7 @@ function Editor({ game, item, onDone }: { game: Game; item: Item | null; onDone:
 export function Closet({ game }: { game: Game }) {
   const [slot, setSlot] = useState<Slot | 'all'>('all');
   const [sort, setSort] = useState<'new' | 'most' | 'least'>('new');
-  const [open, setOpen] = useState<Item | 'new' | null>(null);
+  const [open, setOpen] = useState<Item | null>(null);
   const [gone, setGone] = useState<Item | null>(null);
   const { items } = game.state;
   const shown = items.filter((i) => slot === 'all' || slotOf(i.spec.type) === slot);
@@ -110,9 +112,9 @@ export function Closet({ game }: { game: Game }) {
   const used = SLOTS.filter((s) => items.some((i) => slotOf(i.spec.type) === s));
   const lent = new Map(game.state.borrows.filter((b) => b.status === 'lent' && b.owner.id === game.state.me.id).map((b) => [b.item.id, b.borrower.displayName]));
   return (
-    <Win title={`My closet - ${items.length} item${items.length === 1 ? '' : 's'}`} className="wide">
+    <Win title={`My clothes - ${items.length} item${items.length === 1 ? '' : 's'}`} className="wide">
       <div className="closet-bar">
-        <button type="button" className="gloss" onClick={() => setOpen('new')}>+ Add clothes</button>
+        <button type="button" className="gloss" onClick={() => game.addClothes()}>+ Add clothes</button>
         <div className="tabs" role="group" aria-label="Category">
           <button type="button" aria-pressed={slot === 'all'} onClick={() => setSlot('all')}>Everything</button>
           {used.map((s) => <button type="button" key={s} aria-pressed={slot === s} onClick={() => setSlot(s)}>{SLOT_LABEL[s]}</button>)}
@@ -133,7 +135,8 @@ export function Closet({ game }: { game: Game }) {
           );
         })}
       </ul>
-      {open && <Modal title={open === 'new' ? 'Add clothes' : `Edit ${open.name}`} onClose={() => setOpen(null)}><Editor game={game} item={open === 'new' ? null : open} onDone={() => setOpen(null)} /></Modal>}
+      {game.adding && <Modal title="Add clothes" onClose={game.doneAdding}><Editor game={game} item={null} slot={game.adding === true ? undefined : game.adding} onDone={game.doneAdding} /></Modal>}
+      {open && <Modal title={`Edit ${open.name}`} onClose={() => setOpen(null)}><Editor game={game} item={open} onDone={() => setOpen(null)} /></Modal>}
       {gone && <Modal title="Delete item" onClose={() => setGone(null)}><p>Delete “{gone.name}”? It also disappears from your saved looks.</p><div className="row end"><button type="button" className="chunky grey" onClick={() => setGone(null)}>Keep it</button><button type="button" className="gloss" onClick={() => { const g = gone; setGone(null); void game.act(() => api('DELETE', `/items/${g.id}`), 'Deleted.'); }}>Delete</button></div></Modal>}
     </Win>
   );

@@ -3,16 +3,14 @@ import { SLOT_LABEL, SLOTS, slotOf, type Slot } from '../../shared/catalog.ts';
 import type { Borrow, Item, Person } from '../../shared/schemas.ts';
 import type { Game } from '../App.tsx';
 import { api } from '../api.ts';
+import { daysAhead, pretty, today } from '../dates.ts';
 import { Doll, ItemPic, Modal, Win } from '../ui.tsx';
 
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const plus = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
-const pretty = (s: string) => new Date(s + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 const range = (b: Borrow) => (b.from === b.until ? pretty(b.from) : `${pretty(b.from)} to ${pretty(b.until)}`);
 
 function Ask({ game, item, friend, onDone }: { game: Game; item: Item; friend: Person; onDone: () => void }) {
-  const [from, setFrom] = useState(plus(1));
-  const [until, setUntil] = useState(plus(2));
+  const [from, setFrom] = useState(daysAhead(1));
+  const [until, setUntil] = useState(daysAhead(2));
   const send = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const note = String(new FormData(e.currentTarget).get('note'));
@@ -26,7 +24,7 @@ function Ask({ game, item, friend, onDone }: { game: Game; item: Item; friend: P
       <div className="polaroid small"><ItemPic spec={item.spec} label={item.name} /></div>
       <div>
         <p>Ask {friend.displayName} for “{item.name}”.</p>
-        <div className="row"><label>From<input type="date" required min={plus(0)} value={from} onChange={(e) => { setFrom(e.target.value); if (e.target.value > until) setUntil(e.target.value); }} /></label><label>Give back on<input type="date" required min={from} value={until} onChange={(e) => setUntil(e.target.value)} /></label></div>
+        <div className="row"><label>From<input type="date" required min={today()} value={from} onChange={(e) => { setFrom(e.target.value); if (e.target.value > until) setUntil(e.target.value); }} /></label><label>Give back on<input type="date" required min={from} value={until} onChange={(e) => setUntil(e.target.value)} /></label></div>
         <label>Message<input name="note" maxLength={140} placeholder="What’s it for?" /></label>
         <div className="row end"><button type="button" className="chunky grey" onClick={onDone}>Cancel</button><button className="gloss">Ask to borrow</button></div>
       </div>
@@ -49,7 +47,7 @@ function FriendCloset({ game, friend, onBack }: { game: Game; friend: Person; on
   return (
     <Win title={`${friend.displayName}’s closet`} className="wide">
       <div className="friend-closet">
-        <aside className="tryon-side"><div className="stage"><Doll avatar={game.state.me.avatar} items={game.worn.map((i) => i.spec)} tucked={game.tucked} label="Your doll, trying things on" /></div><p className="hint">Click anything to try it on.</p></aside>
+        <aside className="tryon-side"><div className="stage"><Doll avatar={game.state.me.avatar} items={game.worn.map((i) => i.spec)} opts={game} label="Your doll, trying things on" /></div><p className="hint">Click anything to try it on.</p></aside>
         <div>
           <div className="closet-bar">
             <button type="button" className="chunky grey" onClick={onBack}>◀ Friends</button>
@@ -78,7 +76,7 @@ const STATUS: Record<Borrow['status'], string> = { requested: 'Waiting for an an
 function Loan({ game, b }: { game: Game; b: Borrow }) {
   const mine = b.owner.id === game.state.me.id;
   const move = (m: string, done: string) => () => void game.act(() => api('POST', `/borrows/${b.id}/${m}`), done);
-  const late = b.status === 'lent' && b.until < iso(new Date());
+  const late = b.status === 'lent' && b.until < today();
   return (
     <li className="loan">
       <div className="polaroid small"><ItemPic spec={b.item.spec} label="" /></div>

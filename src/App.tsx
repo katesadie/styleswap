@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Slot } from '../shared/catalog.ts';
 import type { Item, State } from '../shared/schemas.ts';
 import { putOn, takeOff } from '../shared/wear.ts';
 import { api, ApiError } from './api.ts';
+import { RadioButton } from './Boombox.tsx';
+import { today } from './dates.ts';
+import { Icon, type IconName } from './icons.tsx';
+import { AvatarScreen } from './screens/Avatar.tsx';
 import { Closet } from './screens/Closet.tsx';
 import { DressUp } from './screens/DressUp.tsx';
+import { EventsScreen } from './screens/Events.tsx';
 import { FriendsScreen } from './screens/Friends.tsx';
-import { Mirror } from './screens/Mirror.tsx';
+import { PhotosScreen } from './screens/Photos.tsx';
 import { Welcome } from './screens/Welcome.tsx';
 
-export type Tab = 'dress' | 'closet' | 'mirror' | 'friends';
-const TABS: [Tab, string][] = [['dress', 'Dress up'], ['closet', 'My closet'], ['mirror', 'Mirror'], ['friends', 'Friends']];
+export type Tab = 'dress' | 'closet' | 'avatar' | 'friends' | 'events' | 'photos';
+const TABS: [Tab, string, IconName][] = [['dress', 'Dressing room', 'hanger'], ['closet', 'My clothes', 'shirt'], ['avatar', 'My avatar', 'face'], ['friends', 'Friends', 'heart'], ['events', 'Events', 'star'], ['photos', 'Photos', 'camera']];
 
 export interface Game {
   state: State;
@@ -17,9 +23,14 @@ export interface Game {
   wardrobe: Item[];
   worn: Item[];
   tucked: boolean;
+  bootsOver: boolean;
   wear(i: Item): void;
   remove(id: string): void;
-  setLook(items: Item[], tucked?: boolean): void;
+  setLook(items: Item[], opts?: { tucked?: boolean; bootsOver?: boolean }): void;
+  /** Opens "Add clothes", optionally for one kind of item. */
+  addClothes(slot?: Slot): void;
+  adding: Slot | true | null;
+  doneAdding(): void;
   refresh(): Promise<void>;
   /** Runs a server action, reloads, and reports problems. */
   act(work: () => Promise<unknown>, done?: string): Promise<boolean>;
@@ -29,12 +40,13 @@ export interface Game {
 }
 
 const lookKey = (id: string) => 'closet-look-' + id;
-interface Look { items: Item[]; tucked: boolean }
+interface Look { items: Item[]; tucked: boolean; bootsOver: boolean }
 
 export function App() {
   const [state, setState] = useState<State | null | 'loading'>('loading');
   const [tab, setTab] = useState<Tab>(() => (TABS.find(([t]) => '#' + t === location.hash)?.[0] ?? 'dress'));
-  const [look, setLookState] = useState<Look>({ items: [], tucked: false });
+  const [look, setLookState] = useState<Look>({ items: [], tucked: false, bootsOver: false });
+  const [adding, setAdding] = useState<Slot | true | null>(null);
   const [toast, setToast] = useState<{ text: string; bad: boolean } | null>(null);
   const timer = useRef(0);
   const loadedFor = useRef('');
@@ -59,7 +71,7 @@ export function App() {
         let saved: Look | null = null;
         try { saved = JSON.parse(localStorage.getItem(lookKey(s.me.id)) ?? 'null') as Look | null; } catch { /* start fresh */ }
         const first = s.outfits.at(-1);
-        setLookState(saved ? { items: sync(saved.items), tucked: saved.tucked } : { items: first?.items ?? [], tucked: first?.tucked ?? false });
+        setLookState(saved ? { items: sync(saved.items), tucked: !!saved.tucked, bootsOver: !!saved.bootsOver } : { items: first?.items ?? [], tucked: !!first?.tucked, bootsOver: !!first?.bootsOver });
       } else setLookState((l) => ({ ...l, items: sync(l.items) }));
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) { loadedFor.current = ''; setState(null); }
@@ -89,40 +101,52 @@ export function App() {
     const wardrobe = [...state.items, ...new Map(loans.map((i) => [i.id, i])).values()];
     const go = (t: Tab) => { location.hash = t; setTab(t); };
     return {
-      state, wardrobe, worn: look.items, tucked: look.tucked, refresh, act, go,
+      state, wardrobe, worn: look.items, tucked: look.tucked, bootsOver: look.bootsOver, refresh, act, go,
       wear: (i) => setLookState((l) => ({ ...l, items: putOn(l.items, i) })),
       remove: (id) => setLookState((l) => ({ ...l, items: takeOff(l.items, id) })),
-      setLook: (items, tucked) => setLookState((l) => ({ items, tucked: tucked ?? l.tucked })),
+      setLook: (items, o) => setLookState((l) => ({ items, tucked: o?.tucked ?? l.tucked, bootsOver: o?.bootsOver ?? l.bootsOver })),
+      adding, addClothes: (slot) => { setAdding(slot ?? true); go('closet'); }, doneAdding: () => setAdding(null),
       say: (m) => notify(m),
       friendName: (id) => (id === state.me.id ? null : (state.friends.friends.find((f) => f.id === id)?.displayName ?? 'a friend')),
     };
-  }, [state, look, refresh, act, notify]);
+  }, [state, look, adding, refresh, act, notify]);
 
-  const waiting = game ? game.state.friends.incoming.length + game.state.borrows.filter((b) => b.status === 'requested' && b.owner.id === game.state.me.id).length : 0;
+  // Things that need an answer from you, shown on the menu.
+  const waiting: Partial<Record<Tab, number>> = {};
+  if (game) {
+    const { me: self, friends, borrows, events, photos } = game.state;
+    waiting.friends = friends.incoming.length + borrows.filter((b) => b.status === 'requested' && b.owner.id === self.id).length;
+    waiting.events = events.filter((e) => e.day >= today() && !e.guests.some((g) => g.person.id === self.id)).length;
+    waiting.photos = photos.filter((p) => p.people.some((x) => x.id === self.id && !x.look)).length;
+  }
 
   return (
     <>
       {state === 'loading' && <p className="loading">Loading your closet…</p>}
       {state === null && <Welcome onIn={refresh} />}
       {game && (
-        <div className="desktop">
-          <main>
+        <>
+          <nav className="taskbar" aria-label="Main">
+            <a href="#dress" className="logo">StyleSwap</a>
+            <div className="tasks">
+              {TABS.map(([t, label, icon]) => (
+                <a key={t} href={'#' + t} className="task" aria-current={tab === t ? 'page' : undefined}>
+                  <Icon name={icon} />{label}{!!waiting[t] && <span className="badge" aria-label={`${waiting[t]} waiting for you`}>{waiting[t]}</span>}
+                </a>
+              ))}
+            </div>
+            <RadioButton />
+            <button type="button" className="link leave" title={game.state.me.isDemo ? 'Demo closets are deleted after a day' : `Logged in as ${game.state.me.displayName}`} onClick={() => void act(() => api('POST', '/logout'))}>{game.state.me.isDemo ? 'Leave demo' : 'Log out'}</button>
+          </nav>
+          <main className="desktop">
             {tab === 'dress' && <DressUp game={game} />}
             {tab === 'closet' && <Closet game={game} />}
-            {tab === 'mirror' && <Mirror game={game} />}
+            {tab === 'avatar' && <AvatarScreen game={game} />}
             {tab === 'friends' && <FriendsScreen game={game} />}
+            {tab === 'events' && <EventsScreen game={game} />}
+            {tab === 'photos' && <PhotosScreen game={game} />}
           </main>
-          <nav className="taskbar" aria-label="Main">
-            <strong className="logo">Closet Clique</strong>
-            {TABS.map(([t, label]) => (
-              <a key={t} href={'#' + t} className="task" aria-current={tab === t ? 'page' : undefined}>
-                {label}{t === 'friends' && waiting > 0 && <span className="badge" aria-label={`${waiting} waiting for you`}>{waiting}</span>}
-              </a>
-            ))}
-            <span className="who">{game.state.me.isDemo ? 'Demo, deleted after a day' : game.state.me.displayName}</span>
-            <button type="button" className="task" onClick={() => void act(() => api('POST', '/logout'))}>{game.state.me.isDemo ? 'Leave demo' : 'Log out'}</button>
-          </nav>
-        </div>
+        </>
       )}
       <div className="toast-area" role="status">{toast && <p className={'toast' + (toast.bad ? ' bad' : '')}>{toast.text}</p>}</div>
     </>

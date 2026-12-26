@@ -2,10 +2,20 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { makeSpec, DEFAULT_AVATAR } from '../shared/catalog.ts';
 import type { State } from '../shared/schemas.ts';
 import { createApp } from '../server/app.ts';
-import { openDb } from '../server/db.ts';
+import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
+import { PGlite } from '@electric-sql/pglite';
+import { openDb, openHostedDb } from '../server/db.ts';
 
 let app: ReturnType<typeof createApp>;
-beforeAll(async () => { app = createApp(await openDb(), { attemptsPerMinute: 1000 }); }, 40_000);
+/** STORE=hosted runs everything through the driver used online, over a real connection. */
+beforeAll(async () => {
+  const hosted = async () => {
+    const server = new PGLiteSocketServer({ db: await PGlite.create(), port: 54329, host: '127.0.0.1' });
+    await server.start();
+    return openHostedDb('postgres://postgres:postgres@127.0.0.1:54329/postgres?sslmode=disable', 1);
+  };
+  app = createApp(process.env.STORE === 'hosted' ? await hosted() : await openDb(), { attemptsPerMinute: 1000 });
+}, 40_000);
 
 class Client {
   cookie = '';
@@ -143,6 +153,64 @@ describe('borrowing', () => {
   });
 });
 
+describe('events', () => {
+  const party = { title: 'Party', day: '2027-03-01', time: '19:00', place: 'Here', dressCode: 'Pink' };
+  const look = (itemIds: string[]) => ({ itemIds, tucked: false, bootsOver: true, pose: 'wave' });
+  it('is for friends of the host, who can post a look', async () => {
+    const { a, b } = await friends(), stranger = await user();
+    const { id } = (await a.c.call('POST', '/events', party)).body;
+    expect((await stranger.c.state()).events).toEqual([]);
+    expect((await stranger.c.call('POST', `/events/${id}/rsvp`, { status: 'going' })).status).toBe(404);
+    const tee = await item(b.c, 'Party tee');
+    expect((await b.c.call('POST', `/events/${id}/rsvp`, { status: 'going', look: look([tee]) })).status).toBe(200);
+    expect((await stranger.c.call('POST', '/outfits', { name: 'x', itemIds: [tee], tucked: false })).status).toBe(404);
+    const guest = async () => (await a.c.state()).events[0]!.guests.find((g) => g.person.id === b.id);
+    expect(await guest()).toMatchObject({ status: 'going', look: { pose: 'wave', items: [{ name: 'Party tee' }] } });
+    await b.c.call('DELETE', `/items/${tee}`);
+    await b.c.call('POST', `/events/${id}/rsvp`, { status: 'maybe' });
+    expect(await guest()).toMatchObject({ status: 'maybe', look: { items: [{ name: 'Party tee' }] } });
+    await b.c.call('POST', `/events/${id}/rsvp`, { status: 'no' });
+    expect(await guest()).toMatchObject({ status: 'no', look: null });
+    expect((await b.c.call('DELETE', `/events/${id}`)).status).toBe(404);
+    expect((await a.c.call('DELETE', `/events/${id}`)).status).toBe(200);
+  });
+  it('rejects nonsense', async () => {
+    const { c } = await user();
+    for (const bad of [{ day: 'tomorrow' }, { title: ' ' }, { time: '25:00' }]) expect((await c.call('POST', '/events', { ...party, ...bad })).status).toBe(400);
+  });
+  it('makes photos only from posted looks, and keeps them after the event is deleted', async () => {
+    const { a, b } = await friends();
+    const { id } = (await a.c.call('POST', '/events', party)).body;
+    const snap = () => a.c.call('POST', '/photos', { caption: 'Us', scene: 'party', eventId: id, peopleIds: [b.id], look: null }).then((r) => r.status);
+    expect(await snap()).toBe(403);
+    await a.c.call('POST', `/events/${id}/rsvp`, { status: 'going', look: look([await item(a.c)]) });
+    expect(await snap()).toBe(409);
+    await b.c.call('POST', `/events/${id}/rsvp`, { status: 'going', look: look([await item(b.c)]) });
+    expect(await snap()).toBe(201);
+    await a.c.call('DELETE', `/events/${id}`);
+    expect((await b.c.state()).photos[0]).toMatchObject({ eventId: null, eventTitle: 'Party', people: [{ id: a.id }, { id: b.id }] });
+  });
+});
+
+describe('photos with friends', () => {
+  it('waits for each friend, and lets them leave', async () => {
+    const { a, b } = await friends(), stranger = await user();
+    const pose = async (c: Client) => ({ itemIds: [await item(c)], tucked: false, bootsOver: false, pose: 'peace' });
+    const make = async (peopleIds: string[]) => a.c.call('POST', '/photos', { caption: 'BFFs', scene: 'booth', eventId: null, peopleIds, look: await pose(a.c) });
+    expect((await make([stranger.id])).status).toBe(403);
+    const { id } = (await make([b.id])).body;
+    expect((await b.c.state()).photos[0]!.people.map((p) => !!p.look)).toEqual([true, false]);
+    expect((await stranger.c.call('POST', `/photos/${id}/join`, await pose(stranger.c))).status).toBe(404);
+    expect((await b.c.call('POST', `/photos/${id}/join`, await pose(b.c))).status).toBe(200);
+    expect((await a.c.state()).photos[0]!.people.every((p) => p.look)).toBe(true);
+    await b.c.call('DELETE', `/photos/${id}`);
+    expect((await b.c.state()).photos).toEqual([]);
+    expect((await a.c.state()).photos[0]!.people).toHaveLength(1);
+    await a.c.call('DELETE', `/photos/${id}`);
+    expect((await a.c.state()).photos).toEqual([]);
+  });
+});
+
 describe('demo', () => {
   it('gives each visitor a private closet with friends', async () => {
     const x = new Client(), y = new Client();
@@ -151,6 +219,8 @@ describe('demo', () => {
     expect(s.items.length).toBeGreaterThan(20);
     expect(s.friends).toMatchObject({ friends: [{ displayName: 'Mia' }, { displayName: 'Thandi' }], incoming: [{ displayName: 'Alex' }] });
     expect(s.me.id).not.toBe(t.me.id);
+    expect(s.events[0]!.guests).toHaveLength(2);
+    expect(s.photos).toHaveLength(2);
     const closet = (await x.call('GET', `/friends/${s.friends.friends[0]!.id}/closet`)).body;
     expect((await x.call('POST', '/borrows', { itemId: closet[0].id, ...days })).body.status).toBe('approved');
     expect((await y.call('GET', `/friends/${s.friends.friends[0]!.id}/closet`)).status).toBe(403);

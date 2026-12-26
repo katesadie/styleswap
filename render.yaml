@@ -1,0 +1,18 @@
+# Settings for free hosting on Render. See docs/hosting.md.
+services:
+  - type: web
+    name: styleswap
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: HOST
+        value: 0.0.0.0
+      - key: SECURE_COOKIES
+        value: "1"
+      - key: DATABASE_URL
+        sync: false

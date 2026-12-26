@@ -40,6 +40,9 @@ export class Sprite {
       }
     return this;
   }
+  erase(where: (x: number, y: number) => boolean) {
+    for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) if (this.alpha(x, y) && where(x, y)) this.data[(y * this.w + x) * 4 + 3] = 0;
+  }
   bounds() {
     let x0 = this.w, y0 = this.h, x1 = -1, y1 = -1;
     for (let y = 0; y < this.h; y++)
@@ -59,25 +62,48 @@ export class Sprite {
   }
 }
 
-/** A set of pixels. */
+/** A set of pixels. It remembers which rows are in use, so work skips the empty ones. */
 export class Mask {
   readonly bits = new Uint8Array(W * H);
+  top = H;
+  bottom = -1;
   has(x: number, y: number) {
     return x >= 0 && y >= 0 && x < W && y < H && this.bits[y * W + x] === 1;
   }
   add(x: number, y: number) {
-    if (x >= 0 && y >= 0 && x < W && y < H) this.bits[y * W + x] = 1;
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    this.bits[y * W + x] = 1;
+    if (y < this.top) this.top = y;
+    if (y > this.bottom) this.bottom = y;
   }
-  private zip(o: Mask, f: (a: number, b: number) => number) {
+  private copy() {
     const m = new Mask();
-    for (let i = 0; i < m.bits.length; i++) m.bits[i] = f(this.bits[i]!, o.bits[i]!);
+    m.bits.set(this.bits);
+    m.top = this.top;
+    m.bottom = this.bottom;
     return m;
   }
-  or(o: Mask) { return this.zip(o, (a, b) => a | b); }
-  and(o: Mask) { return this.zip(o, (a, b) => a & b); }
-  minus(o: Mask) { return this.zip(o, (a, b) => a & (b ^ 1)); }
+  or(o: Mask) {
+    const m = this.copy(), a = m.bits, b = o.bits;
+    for (let i = o.top * W, end = (o.bottom + 1) * W; i < end; i++) a[i]! |= b[i]!;
+    m.top = Math.min(m.top, o.top);
+    m.bottom = Math.max(m.bottom, o.bottom);
+    return m;
+  }
+  and(o: Mask) {
+    const m = new Mask(), a = this.bits, b = o.bits, c = m.bits;
+    m.top = Math.max(this.top, o.top);
+    m.bottom = Math.min(this.bottom, o.bottom);
+    for (let i = m.top * W, end = (m.bottom + 1) * W; i < end; i++) c[i] = a[i]! & b[i]!;
+    return m;
+  }
+  minus(o: Mask) {
+    const m = this.copy(), a = m.bits, b = o.bits;
+    for (let i = Math.max(this.top, o.top) * W, end = (Math.min(this.bottom, o.bottom) + 1) * W; i < end; i++) a[i]! &= b[i]! ^ 1;
+    return m;
+  }
   each(f: (x: number, y: number) => void) {
-    for (let i = 0; i < this.bits.length; i++) if (this.bits[i]) f(i % W, (i / W) | 0);
+    for (let y = this.top; y <= this.bottom; y++) for (let x = 0, i = y * W; x < W; x++, i++) if (this.bits[i]) f(x, y);
   }
   grow() {
     const m = new Mask();
@@ -118,7 +144,9 @@ export function curve(pts: Pt[], closed = true): [number, number][] {
 export function poly(pts: Pt[]): Mask {
   const p = curve(pts);
   const m = new Mask();
-  for (let y = 0; y < H; y++) {
+  let lo = H, hi = 0;
+  for (const [, y] of p) { if (y < lo) lo = y; if (y > hi) hi = y; }
+  for (let y = Math.max(0, Math.floor(lo) - 1); y < Math.min(H, Math.ceil(hi) + 1); y++) {
     const yc = y + 0.5;
     const xs: number[] = [];
     for (let i = 0; i < p.length; i++) {
@@ -184,6 +212,8 @@ export interface Paint {
   alpha?: number;
   /** Fuzzy edges for fur. */
   fuzzy?: boolean;
+  /** Edges touching this area get a gentle line instead of a dark outline. */
+  soft?: Mask;
   /** Shade each side of this x separately, as two trouser legs. */
   split?: number;
 }
@@ -201,7 +231,7 @@ export function paint(s: Sprite, mask: Mask, p: Paint) {
   if (p.fuzzy) {
     m = mask.or(mask.grow().minus(mask).and(checker));
   }
-  for (let y = 0; y < H; y++) {
+  for (let y = m.top; y <= m.bottom; y++) {
     let x = 0;
     while (x < W) {
       if (!m.has(x, y)) { x++; continue; }
@@ -222,7 +252,7 @@ export function paint(s: Sprite, mask: Mask, p: Paint) {
         const edge = !m.has(i - 1, y) || !m.has(i + 1, y) || !m.has(i, y - 1) || !m.has(i, y + 1);
         const ramp = p.ramps[p.pattern?.(i, y) ?? 0] ?? p.ramps[0]!;
         const useMain = edge && p.outline !== false;
-        if (useMain) q = p.outlineTone ?? 0;
+        if (useMain) q = p.soft && (p.soft.has(i - 1, y) || p.soft.has(i + 1, y) || p.soft.has(i, y - 1) || p.soft.has(i, y + 1)) ? 2 : (p.outlineTone ?? 0);
         s.set(i, y, (useMain ? p.ramps[0]! : ramp)[q]!, useMain ? 1 : (p.alpha ?? 1));
       }
     }
