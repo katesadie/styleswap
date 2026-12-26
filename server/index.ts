@@ -1,0 +1,20 @@
+import { existsSync, mkdirSync } from 'node:fs';
+import { serve } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { createApp } from './app.ts';
+import { openDb } from './db.ts';
+import { clearOldDemos } from './seed.ts';
+
+const folder = process.env.DATA_DIR ?? '.data/db';
+mkdirSync(folder, { recursive: true });
+const db = await openDb(folder);
+await clearOldDemos(db);
+
+const app = createApp(db, { secureCookies: process.env.SECURE_COOKIES === '1' });
+if (existsSync('dist')) {
+  app.use('*', serveStatic({ root: './dist' }));
+  app.get('*', serveStatic({ path: './dist/index.html' }));
+}
+const port = Number(process.env.API_PORT ?? process.env.PORT ?? 8787);
+const server = serve({ fetch: app.fetch, port, hostname: process.env.HOST ?? '127.0.0.1' }, () => console.log(`Closet Clique is on http://localhost:${port}`));
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { server.close(); void db.close().then(() => process.exit(0)); });
